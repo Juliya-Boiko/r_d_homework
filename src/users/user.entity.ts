@@ -3,15 +3,19 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Order } from '../orders/order.entity';
 import { UserRole } from '../common/enums/user-role.enum';
+import { FileRecord } from '../files/file-record.entity';
 
 @Entity('users') // клас відповідає таблиці users у PostgreSQL
 @Index('IDX_users_email_unique', ['email'], { unique: true }) // унікальний індекс на email
+@Index('IDX_users_avatar_file_id', ['avatarFileId'])
 export class User {
   @PrimaryGeneratedColumn('uuid') // первинний ключ, автоматично генерується UUID
   id: string;
@@ -20,12 +24,35 @@ export class User {
   email: string;
 
   @Column({
+    type: 'varchar',
+    length: 255,
+    name: 'password_hash',
+    nullable: true,
+    select: false,
+  })
+  passwordHash?: string | null;
+
+  @Column({
     type: 'enum',
     enum: UserRole,
-    enumName: 'users_role_enum',
-    default: UserRole.USER,
+    array: true,
+    default: '{}',
   })
-  role: UserRole;
+  roles: UserRole[];
+
+  @Column({
+    type: 'text',
+    array: true,
+    default: () => 'ARRAY[]::text[]',
+  })
+  scopes: string[];
+
+  @Column({ type: 'uuid', name: 'avatar_file_id', nullable: true })
+  avatarFileId: string | null;
+
+  @ManyToOne(() => FileRecord, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'avatar_file_id' })
+  avatarFile: FileRecord | null;
 
   @OneToMany(() => Order, (order) => order.user)
   orders: Order[]; // зв'язок "один юзер-до-багатьох замовлень"

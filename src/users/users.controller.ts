@@ -2,19 +2,26 @@ import {
   Controller,
   Get,
   Post,
+  Req,
   // Query,
   Body,
   Param,
-  // Patch,
+  Patch,
   // Delete,
+  UseGuards,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { User } from './user.entity';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AuthUser } from '../auth/types';
+import type { FileIdDto } from '../files/types';
 
+@UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private usersService: UsersService) { }
+  constructor(private usersService: UsersService) {}
 
   @Get()
   getAll(): Promise<User[]> {
@@ -30,6 +37,11 @@ export class UsersController {
   @Post()
   create(@Body() dto: CreateUserDto): Promise<User> {
     return this.usersService.create(dto);
+  }
+
+  @Patch('me/avatar')
+  async setMyAvatar(@Req() req: Request & { user?: AuthUser }, @Body() body: FileIdDto) {
+    return this.usersService.setAvatar((req.user as AuthUser).sub, body.fileId);
   }
 
   // @Patch(':id')

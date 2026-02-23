@@ -43,14 +43,4 @@ export class UsersController {
   async setMyAvatar(@Req() req: Request & { user?: AuthUser }, @Body() body: FileIdDto) {
     return this.usersService.setAvatar((req.user as AuthUser).sub, body.fileId);
   }
-
-  // @Patch(':id')
-  // update(@Param('id') id: string, @Body() dto: UpdateUserDto): IUser | undefined {
-  //   // return this.usersService.update(id, dto);
-  // }
-
-  // @Delete(':id')
-  // delete(@Param('id') id: string): void {
-  //   // this.usersService.delete(id);
-  // }
 }

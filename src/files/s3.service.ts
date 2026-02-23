@@ -63,7 +63,7 @@ export class S3Service {
       Bucket: this.bucket,
       Key: args.key,
       ContentType: args.contentType,
-      ContentLength: args.sizeBytes,
+      // ContentLength: args.sizeBytes,
     });
 
     const uploadUrl = await getSignedUrl(this.client, command, {

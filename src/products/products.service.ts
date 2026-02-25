@@ -8,7 +8,7 @@ export class ProductsService {
   constructor(
     @InjectRepository(Product)
     private readonly productsRepository: Repository<Product>,
-  ) { }
+  ) {}
 
   async create(dto: CreateProductDto): Promise<Product> {
     const product = this.productsRepository.create(dto);

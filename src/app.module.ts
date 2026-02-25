@@ -4,15 +4,19 @@ import {
   NestModule,
   OnModuleDestroy,
   OnModuleInit,
+  RequestMethod,
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule, TypeOrmModuleOptions } from '@nestjs/typeorm';
-import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
+// import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { UsersModule } from './users/users.module';
 import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
 import { AuthModule } from './auth/auth.module';
 import { FilesModule } from './files/files.module';
+import { RequestContextMiddleware } from './common/middleware/request-context.middleware';
+import { TypeOrmRequestContextLogger } from './database/typeorm-logger';
+import { AppGraphqlModule } from './graphql/graphql.module';
 
 @Module({
   imports: [
@@ -39,9 +43,12 @@ import { FilesModule } from './files/files.module';
           database,
           autoLoadEntities: true,
           synchronize: false,
+          logging: ['query'],
+          logger: new TypeOrmRequestContextLogger(),
         };
       },
     }),
+    AppGraphqlModule,
     AuthModule,
     FilesModule,
     UsersModule,
@@ -51,16 +58,22 @@ import { FilesModule } from './files/files.module';
 })
 export class AppModule implements NestModule, OnModuleInit, OnModuleDestroy {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(CorrelationIdMiddleware).forRoutes('*');
+    // consumer.apply(CorrelationIdMiddleware).forRoutes('*');
+    consumer.apply(RequestContextMiddleware).forRoutes({
+      path: 'graphql',
+      method: RequestMethod.ALL,
+    });
   }
 
   onModuleInit(): void {
     console.log('🟢 AppModule initialized');
     const configService = new ConfigService();
     console.log(
-      'DB:',
+      '🟢 DB_HOST:',
       configService.get('DB_HOST'),
+      '🟢 DB_USER:',
       configService.get('DB_USER'),
+      '🟢 DB_NAME:',
       configService.get('DB_NAME'),
     );
   }

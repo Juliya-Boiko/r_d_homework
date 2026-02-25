@@ -22,7 +22,9 @@
     "db:migrate": "typeorm-ts-node-commonjs -d data-source.ts migration:run",
     "db:revert": "typeorm-ts-node-commonjs -d data-source.ts migration:revert",
     "db:seed": "ts-node -r tsconfig-paths/register src/seed/seed.ts",
-    "migration:run": "npm run db:migrate",
+    "migration:generate": "typeorm-ts-node-commonjs -d data-source.ts migration:generate",
+    "migration:run": "typeorm-ts-node-commonjs -d data-source.ts migration:run",
+    "migration:revert": "typeorm-ts-node-commonjs -d data-source.ts migration:revert",
     "seed": "npm run db:seed",
     "db:drop": "typeorm-ts-node-commonjs -d data-source.ts schema:drop --force",
     "db:reset": "npm run db:drop && npm run db:migrate && npm run db:seed"

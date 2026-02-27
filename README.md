@@ -53,3 +53,129 @@ npm run start:dev
 - Масштабованість — легко додавати нові feature-модулі
 - Типізація — TypeScript забезпечує безпечну роботу з даними
 - Конфігурація середовища — централізована та зрозуміла структура
+
+
+### Concurrency & Data Consistency
+
+- Oversell protection is implemented using pessimistic locking.
+- Product rows are locked inside a database transaction before stock updates
+- This guarantees consistency under concurrent requests and prevents overselling
+- All write operations are executed inside a transaction with: automatic rollback on error and guaranteed queryRunner release
+
+### Error Handling & Idempotency
+- 409 Conflict is returned when there is insufficient stock
+(business rule violation)
+- Duplicate idempotencyKey requests return the existing order
+(idempotent behavior)
+- Transaction safety ensures no partial writes or leaked connections
+
+### Performance Optimization
+! EXPLAIN ANALYZE was executed before and after index creation to validate query performance.
+Hot query identified: order listing with filters and multiple JOINs, heavily used in the admin panel.
+Optimization applied:
+- Added a composite index: orders (status, created_at DESC)
+- This optimizes:
+  - - filtering by order status
+  - - sorting by creation date (latest first)
+
+## SQL Optimization: orders query
+
+### EXPLAIN ANALYZE (before index):
+Limit  (cost=13.01..13.02 rows=1 width=310) (actual time=3.871..3.873 rows=2 loops=1)
+  ->  Sort  (cost=13.01..13.02 rows=1 width=310) (actual time=3.869..3.870 rows=2 loops=1)
+        Sort Key: created_at DESC
+        Sort Method: quicksort  Memory: 25kB
+        ->  Seq Scan on orders  (cost=0.00..13.00 rows=1 width=310) (actual time=0.029..0.029 rows=2 loops=1)
+              Filter: (status = 'CREATED'::orders_status_enum)
+Planning Time: 4.354 ms
+Execution Time: 6.584 ms
+
+### EXPLAIN ANALYZE (after index):
+Limit  (cost=1.03..1.04 rows=1 width=310) (actual time=0.039..0.040 rows=2 loops=1)
+  ->  Sort  (cost=1.03..1.04 rows=1 width=310) (actual time=0.038..0.039 rows=2 loops=1)
+        Sort Key: created_at DESC
+        Sort Method: quicksort  Memory: 25kB
+        ->  Seq Scan on orders  (cost=0.00..1.02 rows=1 width=310) (actual time=0.015..0.016 rows=2 loops=1)
+              Filter: (status = 'CREATED'::orders_status_enum)
+Planning Time: 4.494 ms
+Execution Time: 0.071 ms
+
+- **Execution Time зменшився**:  ~ у 93 рази (6.584 → 0.071 ms)
+- **Estimated cost зменшився**: (13 → 1)
+
+## Інтеграція Avatar Files (аватари користувачів  )
+
+### Завантаження файлів
+1. **Presign** (POST на `/files/presign`)  
+  - Параметри: `kind` (avatar / product-image), `sizeBytes`, `contentType`  
+  - Сервіс повертає: `uploadUrl`, `fileId` та необхідні заголовки для PUT-завантаження  
+
+2. **Upload** (PUT на `uploadUrl`)  
+  - Файл завантажується у MinIO  
+  - Необхідно вказати правильний `Content-Type` та не змінювати `objectKey`  
+
+3. **Complete** (`POST /files/complete`)  
+  - Після успішного завантаження користувач повідомляє бекенд, що файл готовий  
+  - Бекенд перевіряє наявність файлу у сховищі та змінює статус на `ready`  
+
+## Контроль доступу
+- Файл може завершити завантаження або переглянути тільки **власник** або користувач з роллю `ADMIN` / `SUPPORT`.  
+- Користувачі без потрібних ролей або скоупів не можуть взаємодіяти з чужими файлами.  
+
+## Формування URL для перегляду
+- Публічний URL формується через `s3Service.buildPublicUrl(objectKey)`  
+- Приклад для аватара користувача: `http://127.0.0.1:9000/<AWS_S3_BUCKET>/avatar/<userId>/<timestamp>-<uuid>.<format>`
+
+## 2. Docker 
+
+| Файл | Призначення |
+|------|-------------|
+| `Dockerfile` | multi-stage build: deps → build → prod → prod-distroless |
+| `Dockerfile.dev` | dev stage з hot reload та кешем deps |
+| `compose.yml` | прод-like стек: API, PostgreSQL, migrate, seed, Minio |
+| `compose.dev.yml` | dev стек з hot reload, bind mount, anon volume для node_modules |
+| `.env.example` | шаблон змінних середовища без секретів |
+| `.dockerignore` | ігнорує node_modules, .env, тестові файли та ін. |
+
+### Команди запуску
+**dev**:
+```bash
+docker compose -f compose.yml -f compose.dev.yml up --build
+```
+**prod-like**:
+```bash
+docker compose -f compose.yml up --build
+```
+**міграції/seed**:
+```bash
+docker compose run --rm migrate
+```
+```bash
+docker compose run --rm seed
+```
+
+### Оптимізація образів
+**Подивитися всі образи і їх розміри**
+docker image ls | grep r_d_homework
+
+**Подивитися, що всередині образу prod-distroless**
+docker history r_d_homework:prod-distroless
+
+- Dev образ — великий, бо містить весь код, node_modules і devDependencies
+
+- Prod образ — менший, бо тільки build + production dependencies
+
+- Prod-distroless — найменший, бо містить тільки те, що потрібно для запуску
+
+- Менший образ → швидший старт
+
+### Перевірка non-root
+**Для dev/prod образів**:
+```bash
+docker compose run --rm api id
+```
+
+**Для prod-distroless**:
+```bash
+docker compose run --rm api cat /proc/self/status | grep Uid
+```

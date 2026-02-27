@@ -125,3 +125,57 @@ Execution Time: 0.071 ms
 ## Формування URL для перегляду
 - Публічний URL формується через `s3Service.buildPublicUrl(objectKey)`  
 - Приклад для аватара користувача: `http://127.0.0.1:9000/<AWS_S3_BUCKET>/avatar/<userId>/<timestamp>-<uuid>.<format>`
+
+## 2. Docker 
+
+| Файл | Призначення |
+|------|-------------|
+| `Dockerfile` | multi-stage build: deps → build → prod → prod-distroless |
+| `Dockerfile.dev` | dev stage з hot reload та кешем deps |
+| `compose.yml` | прод-like стек: API, PostgreSQL, migrate, seed, Minio |
+| `compose.dev.yml` | dev стек з hot reload, bind mount, anon volume для node_modules |
+| `.env.example` | шаблон змінних середовища без секретів |
+| `.dockerignore` | ігнорує node_modules, .env, тестові файли та ін. |
+
+### Команди запуску
+**dev**:
+```bash
+docker compose -f compose.yml -f compose.dev.yml up --build
+```
+**prod-like**:
+```bash
+docker compose -f compose.yml up --build
+```
+**міграції/seed**:
+```bash
+docker compose run --rm migrate
+```
+```bash
+docker compose run --rm seed
+```
+
+### Оптимізація образів
+**Подивитися всі образи і їх розміри**
+docker image ls | grep r_d_homework
+
+**Подивитися, що всередині образу prod-distroless**
+docker history r_d_homework:prod-distroless
+
+- Dev образ — великий, бо містить весь код, node_modules і devDependencies
+
+- Prod образ — менший, бо тільки build + production dependencies
+
+- Prod-distroless — найменший, бо містить тільки те, що потрібно для запуску
+
+- Менший образ → швидший старт
+
+### Перевірка non-root
+**Для dev/prod образів**:
+```bash
+docker compose run --rm api id
+```
+
+**Для prod-distroless**:
+```bash
+docker compose run --rm api cat /proc/self/status | grep Uid
+```

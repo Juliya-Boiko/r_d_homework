@@ -1,7 +1,7 @@
 import {
   BadRequestException,
-  ConflictException,
-  HttpException,
+  // ConflictException,
+  // HttpException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -23,6 +23,10 @@ import { User } from '../users/user.entity';
 import { OrderStatus } from '../common/enums/order-status.enum';
 import { OrdersFilterInput, OrdersPaginationInput } from './dto/resolvers.inputs';
 import { OrdersConnection } from './dto/orders-connection.type';
+import { RabbitmqService } from '../rabbitmq/rabbitmq.service';
+import { OrdersProcessMessage } from './orders-queue.types';
+import { ProcessedMessage } from '../idempotency/processed-message.entity';
+import { OutboxService } from '../outbox/outbox.service';
 
 export type CreateOrderItemInput = {
   productId: string;
@@ -54,6 +58,8 @@ export class OrdersService {
     private readonly productsRepository: Repository<Product>,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    private readonly rabbitmqService: RabbitmqService,
+    private readonly outboxService: OutboxService,
   ) {}
 
   async createOrder(input: CreateOrderInput): Promise<Order> {
@@ -84,52 +90,23 @@ export class OrdersService {
       throw new NotFoundException('One or more products were not found');
     }
 
-    const productsById = new Map(products.map((p) => [p.id, p]));
+    const productsById = new Map<string, Product>(products.map((p) => [p.id, p]));
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+    const created = await this.dataSource.transaction(async (manager) => {
+      const orderRepository = manager.getRepository(Order);
+      const orderItemRepository = manager.getRepository(OrderItem);
 
-    try {
-      // Блокування продуктів для уникнення race condition
-      const lockedProducts = await queryRunner.manager
-        .getRepository(Product)
-        .createQueryBuilder('product')
-        .where('product.id IN (:...ids)', { ids: productIds })
-        .setLock('pessimistic_write')
-        .getMany();
+      const order = orderRepository.create({ userId: user.id, user, status: OrderStatus.PENDING });
+      await orderRepository.save(order);
 
-      const lockedById = new Map(lockedProducts.map((p) => [p.id, p]));
-
-      // Перевірка stock
-      for (const item of input.items) {
-        const product = lockedById.get(item.productId);
-        if (!product) throw new NotFoundException(`Product with id "${item.productId}" not found`);
-        if (item.quantity <= 0) throw new BadRequestException('Quantity must be greater than zero');
-        if (product.stock < item.quantity)
-          throw new ConflictException(`Insufficient stock for product "${product.id}"`);
-      }
-
-      // Оновлення stock
-      for (const item of input.items) {
-        const product = lockedById.get(item.productId)!;
-        product.stock -= item.quantity;
-      }
-      await queryRunner.manager.getRepository(Product).save([...lockedById.values()]);
-
-      // Створення order
-      const order = queryRunner.manager.getRepository(Order).create({
-        userId: user.id,
-        user,
-        status: OrderStatus.CREATED,
-        idempotencyKey: input.idempotencyKey ?? null,
-      });
-      await queryRunner.manager.getRepository(Order).save(order);
-
-      // Створення order items
       const orderItems = input.items.map((item) => {
-        const product = productsById.get(item.productId)!;
-        return queryRunner.manager.getRepository(OrderItem).create({
+        const product = productsById.get(item.productId);
+
+        if (!product) {
+          throw new Error(`Product ${item.productId} not found`);
+        }
+
+        return orderItemRepository.create({
           orderId: order.id,
           order,
           productId: product.id,
@@ -138,36 +115,148 @@ export class OrdersService {
           priceSnapshot: product.price,
         });
       });
-      await queryRunner.manager.getRepository(OrderItem).save(orderItems);
 
-      await queryRunner.commitTransaction();
+      await orderItemRepository.save(orderItems);
 
-      const createdOrder = await queryRunner.manager.getRepository(Order).findOne({
+      const createdOrder = await orderRepository.findOne({
         where: { id: order.id },
         relations: { user: true, items: { product: true } },
       });
-      return createdOrder!;
-    } catch (error: any) {
-      await queryRunner.rollbackTransaction();
 
-      // 23505 idempotencyKey handling
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      if (error?.code === '23505' && input.idempotencyKey) {
-        const existing = await this.ordersRepository.findOne({
-          where: { idempotencyKey: input.idempotencyKey },
-          relations: { user: true, items: { product: true } },
+      if (!createdOrder) {
+        throw new Error('Order creation failed');
+      }
+
+      return createdOrder;
+    });
+
+    const message: OrdersProcessMessage = {
+      messageId: created.id,
+      orderId: created.id,
+      createdAt: new Date().toISOString(),
+      attempt: 1,
+    };
+    this.rabbitmqService.publishToQueue('orders.process', message, {
+      messageId: message.messageId,
+    });
+
+    return created;
+
+    // const queryRunner = this.dataSource.createQueryRunner();
+    // await queryRunner.connect();
+    // await queryRunner.startTransaction();
+
+    // try {
+    //   // Блокування продуктів для уникнення race condition
+    //   const lockedProducts = await queryRunner.manager
+    //     .getRepository(Product)
+    //     .createQueryBuilder('product')
+    //     .where('product.id IN (:...ids)', { ids: productIds })
+    //     .setLock('pessimistic_write')
+    //     .getMany();
+
+    //   const lockedById = new Map(lockedProducts.map((p) => [p.id, p]));
+
+    //   // Перевірка stock
+    //   for (const item of input.items) {
+    //     const product = lockedById.get(item.productId);
+    //     if (!product) throw new NotFoundException(`Product with id "${item.productId}" not found`);
+    //     if (item.quantity <= 0) throw new BadRequestException('Quantity must be greater than zero');
+    //     if (product.stock < item.quantity)
+    //       throw new ConflictException(`Insufficient stock for product "${product.id}"`);
+    //   }
+
+    //   // Оновлення stock
+    //   for (const item of input.items) {
+    //     const product = lockedById.get(item.productId)!;
+    //     product.stock -= item.quantity;
+    //   }
+    //   await queryRunner.manager.getRepository(Product).save([...lockedById.values()]);
+
+    //   // Створення order
+    //   const order = queryRunner.manager.getRepository(Order).create({
+    //     userId: user.id,
+    //     user,
+    //     status: OrderStatus.CREATED,
+    //     idempotencyKey: input.idempotencyKey ?? null,
+    //   });
+    //   await queryRunner.manager.getRepository(Order).save(order);
+
+    //   // Створення order items
+    //   const orderItems = input.items.map((item) => {
+    //     const product = productsById.get(item.productId)!;
+    //     return queryRunner.manager.getRepository(OrderItem).create({
+    //       orderId: order.id,
+    //       order,
+    //       productId: product.id,
+    //       product,
+    //       quantity: item.quantity,
+    //       priceSnapshot: product.price,
+    //     });
+    //   });
+    //   await queryRunner.manager.getRepository(OrderItem).save(orderItems);
+
+    //   await queryRunner.commitTransaction();
+
+    //   const createdOrder = await queryRunner.manager.getRepository(Order).findOne({
+    //     where: { id: order.id },
+    //     relations: { user: true, items: { product: true } },
+    //   });
+    //   return createdOrder!;
+    // } catch (error: any) {
+    //   await queryRunner.rollbackTransaction();
+
+    //   // 23505 idempotencyKey handling
+    //   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    //   if (error?.code === '23505' && input.idempotencyKey) {
+    //     const existing = await this.ordersRepository.findOne({
+    //       where: { idempotencyKey: input.idempotencyKey },
+    //       relations: { user: true, items: { product: true } },
+    //     });
+    //     if (existing) return existing;
+    //   }
+
+    //   if (error instanceof HttpException) {
+    //     throw error; // 400 / 404 / 409
+    //   }
+
+    //   throw new InternalServerErrorException('Failed to create order');
+    // } finally {
+    //   await queryRunner.release();
+    // }
+  }
+
+  async processFromQueue(message: OrdersProcessMessage): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      try {
+        await manager.getRepository(ProcessedMessage).insert({
+          scope: 'orders.process',
+          messageId: message.messageId,
+          idempotencyKey: null,
         });
-        if (existing) return existing;
+      } catch (err: any) {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        if (String(err?.code) === '23505') {
+          return;
+        }
+        throw err;
       }
 
-      if (error instanceof HttpException) {
-        throw error; // 400 / 404 / 409
+      if (message.simulate === 'alwaysFail') {
+        throw new Error('Simulated processing error');
       }
 
-      throw new InternalServerErrorException('Failed to create order');
-    } finally {
-      await queryRunner.release();
-    }
+      const orderRepository = manager.getRepository(Order);
+      const order = await orderRepository.findOne({ where: { id: message.orderId } });
+      if (!order) {
+        throw new Error('Order not found');
+      }
+
+      order.status = OrderStatus.PROCESSED;
+      await orderRepository.save(order);
+
+      await this.outboxService.add('ORDER_PROCESSED', { orderId: order.id }, manager);
+    });
   }
 
   async listOrders(input: ListOrdersInput): Promise<Order[]> {

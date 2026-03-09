@@ -1,3 +1,4 @@
+# docker-compose.dev.yml
 version: "3.9"
 
 services:
@@ -8,6 +9,7 @@ services:
     depends_on:
       - postgres
       - minio
+      - rabbitmq
     env_file:
       - .env
     ports:
@@ -42,6 +44,9 @@ services:
       - postgres
     networks:
       - internal
+    volumes:
+      - ./:/usr/src/app:cached
+      - /usr/src/app/node_modules
 
   seed:
     build:
@@ -68,6 +73,14 @@ services:
       - "9001:9001"
     volumes:
       - minio_lesson9_files_module:/data
+    
+  rabbitmq:
+    image: rabbitmq:3-management
+    # container_name: lesson11-queues-outbox-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5673:5672"
+      - "15673:15672"
 
 volumes:
   pgdata_lesson9_files_module:

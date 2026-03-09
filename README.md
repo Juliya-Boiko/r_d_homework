@@ -140,7 +140,7 @@ Execution Time: 0.071 ms
 ### Команди запуску
 **dev**:
 ```bash
-docker compose -f compose.yml -f compose.dev.yml up --build
+docker compose -f docker-compose.dev.yml up --build
 ```
 **prod-like**:
 ```bash
@@ -179,3 +179,55 @@ docker compose run --rm api id
 ```bash
 docker compose run --rm api cat /proc/self/status | grep Uid
 ```
+
+## RabbitMQ
+POST /api/orders 
+↓ 
+Замовлення зберігається в БД (status = PENDING) 
+↓ 
+Повідомлення відправляється в RabbitMQ (orders.process) 
+↓ 
+Воркер отримує повідомлення 
+↓ 
+Обробляє замовлення 
+↓ 
+Оновлює статус на PROCESSED
+
+**Черги:**
+- orders.process — основна черга для обробки замовлень
+- orders.dlq — черга для повідомлень, які не вдалося обробити (Якщо обробка повідомлення кілька разів падає)
+
+**Формат повідомлення:**
+- messageId — унікальний ідентифікатор повідомлення
+- orderId — id замовлення
+- createdAt — час створення повідомлення
+- attempt — номер спроби обробки
+
+**Робота воркера**
+- отримати повідомлення
+- почати транзакцію в БД
+- перевірити idempotency (таблиця processed_messages)
+- виконати обробку замовлення
+- оновити статус orders.status = PROCESSED
+- зробити commit
+- підтвердити повідомлення (ack)
+
+**Idempotency**
+RabbitMQ може доставити повідомлення більше одного разу, тому воркер має бути idempotent.
+У таблиці processed_messages зберігається messageId з унікальним constraint.
+Якщо те саме повідомлення приходить вдруге — воркер просто пропускає його.
+
+### Сценарії демонстрації
+**Happy path**
+створити order
+воркер обробляє повідомлення
+статус замовлення → PROCESSED
+
+**Retry**
+симулювати помилку у воркері → повідомлення буде оброблятися повторно
+
+**DLQ**
+після максимальної кількості спроб повідомлення потрапляє в orders.dlq
+
+**Idempotency**
+якщо те саме messageId приходить вдруге — повторної обробки не відбувається

@@ -1,0 +1,33 @@
+{
+  // === Formatting ===
+  "editor.formatOnSave": true,
+  "editor.formatOnPaste": false,
+  "editor.formatOnType": false,
+
+  // Використовуємо ТІЛЬКИ Prettier як formatter
+  "[typescript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[typescriptreact]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[javascript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+
+  // ESLint не форматує — тільки фіксить rule violations
+  "eslint.format.enable": false,
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  },
+
+  // Prettier працює тільки якщо є локальний config
+  "prettier.requireConfig": true,
+
+  // Забороняємо built-in TS formatter
+  "typescript.format.enable": false,
+  "javascript.format.enable": false
+}
